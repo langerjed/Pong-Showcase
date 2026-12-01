@@ -41,7 +41,7 @@ export default function Home() {
         <section className="arena-section" aria-label="Pong game">
           <div className="arena-heading">
             <div className="arena-title"><span className="arena-icon">✳</span><div><strong>THE ARENA</strong><span>READY WHEN YOU ARE</span></div></div>
-            <div className="arena-status"><span className="status-pulse" /> SYSTEM ONLINE <span className="status-divider">/</span> 3 MODES</div>
+            <div className="arena-status"><span className="status-pulse" /> SYSTEM ONLINE <span className="status-divider">/</span> 3 MODES · 2 FORMATS</div>
           </div>
           <div className="game-frame">
             <div className="frame-topline"><span>PS—001</span><span>SPACE TENNIS</span><span>EST. 1972</span></div>
@@ -64,7 +64,9 @@ export default function Home() {
           <div className="input-notes">
             <p><strong>TIMING</strong> Hold a shot to wind up (longer means more pace), and release as the meter marker hits the green. Early sails long, late finds the net, and way off misses the ball.</p>
             <p><strong>POSITION</strong> Run to the ball. Stretching for it costs pace and control. Space or any shot key tosses on your serve.</p>
-            <p><strong>MOUSE</strong> Run with W A S D or the arrows. Hold left-click for topspin or right-click for slice, drag to move the target, and let go to swing. Up is deeper, and side to side picks the line. Q E R F G also play your shots.</p>
+            <p><strong>MOUSE</strong> Run with W A S D or the arrows. Hold left-click for topspin or right-click for slice (two-finger click or Control-click on a trackpad), drag to move the target, and let go to swing. Up is deeper, and side to side picks the line. Q E R F G also play your shots.</p>
+            <p><strong>AT THE NET</strong> Balls taken in the air become punched volleys, and anything above head height becomes a smash. Lobs and drop shots keep their own touch.</p>
+            <p><strong>MATCH</strong> Pick a quick match (first to 3 games) or a full set with a tiebreak at 6-6 on the mode screen with left and right.</p>
             <p><strong>SERVE</strong> The button you hold picks the serve: C flat is fastest, V kick jumps up high, and Z slice stays low and swings sideways. B also kicks, X also slices, and Space serves flat.</p>
             <p><strong>TWO PLAYERS</strong> P1 (far end) WASD + Q E R F G. P2 (near end) arrows + Z V C X B.</p>
             <p><strong>CONTROLLER</strong> Stick moves and aims · A topspin · X flat · B slice · Y lob · RB/RT drop · Start pauses. In two-player, the first controller is P1.</p>

@@ -3,7 +3,7 @@
 //  Everything is projected from the simulation's 3D metres.
 // ============================================================
 
-import { COURT, LINES, MARK_RADIUS, netHeightAt, TOSS_IDEAL, WINDOW } from './sim';
+import { COURT, LINES, MARK_RADIUS, netHeightAt, strokeVariant, TOSS_IDEAL, WINDOW } from './sim';
 import type { End, Player, TennisSim } from './sim';
 import type { ShotType } from './types';
 import { bodyPose, DEFAULT_CONTACT, racketPose, swingTimeline } from './strokes';
@@ -374,8 +374,11 @@ export class CourtRenderer {
     // Stroke timeline: the racket head's path is the source of truth, and the body follows it.
     const backhand = sw.hand === 'bh';
     const mirror = backhand ? -1 : 1;
-    const strokeName: StrokeName = sw.serve ? 'serve' : sw.shot;
     const plan = sim.plans[p.end];
+    // Before contact the stroke follows the planned strike; afterwards, the real one.
+    const plain = sw.shot !== 'lob' && sw.shot !== 'drop';
+    const variant = sw.contact || sw.phase === 'idle' || !plan ? sw.variant : strokeVariant(plan.z, plan.bounces);
+    const strokeName: StrokeName = sw.serve ? 'serve' : plain && variant === 'overhead' ? 'smash' : plain && variant === 'volley' ? 'volley' : sw.shot;
     const toLocal = (c: { x: number; y: number; z: number }): V3 => [(c.x - p.x) * rx, (c.y - p.y) * fy, c.z];
     const tossTop = sw.serve && sim.tossAt !== null ? sim.tossAt + TOSS_IDEAL : null;
     const arrival = tossTop ?? (plan ? plan.t : null);

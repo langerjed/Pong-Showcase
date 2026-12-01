@@ -92,6 +92,44 @@ export function serveTypeFor(shot: ShotType): ShotType {
   return shot;
 }
 
+/** Overheads are hit with a flat, fast, downward swing. */
+const SMASH: ShotSpec = { speed: 38, spin: 0.15, bounceE: 0.55, bounceF: 0.72, curve: 0, highArc: false, depth: 8.6, depthRange: 2, maxAimX: 3.6 };
+
+export type StrokeVariant = 'ground' | 'volley' | 'overhead';
+/** Contact height at and above which a ball is hit overhead. */
+export const OVERHEAD_HEIGHT = 2.25;
+
+export function strokeVariant(z: number, bounces: number): StrokeVariant {
+  if (z >= OVERHEAD_HEIGHT) return 'overhead';
+  return bounces === 0 ? 'volley' : 'ground';
+}
+
+/** A lob or drop keeps its own character from any height; everything else becomes a smash or a punched volley. */
+export function variantSpec(shot: ShotType, variant: StrokeVariant): ShotSpec {
+  const spec = SHOTS[shot];
+  if (variant === 'overhead' && shot !== 'lob' && shot !== 'drop') return SMASH;
+  if (variant === 'volley' && shot !== 'lob' && shot !== 'drop') return { ...spec, speed: spec.speed * 0.8, spin: spec.spin * 0.35, bounceE: spec.bounceE * 0.9 };
+  return spec;
+}
+
+export interface MatchFormat {
+  /** Games needed to win the set. */
+  games: number;
+  /** One full set: win by two games, with a tiebreak at six all. Without it, the first to the target wins. */
+  tiebreak: boolean;
+}
+
+export const FORMATS = {
+  quick: { games: 3, tiebreak: false },
+  set: { games: 6, tiebreak: true },
+} satisfies Record<string, MatchFormat>;
+
+/** Whether this many games wins the match under the format. */
+export function setWon(games: number, opponent: number, format: MatchFormat) {
+  if (!format.tiebreak) return games >= format.games;
+  return (games >= format.games && games - opponent >= 2) || (games === format.games + 1 && opponent === format.games);
+}
+
 export interface BallState {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
@@ -282,6 +320,7 @@ export interface Swing {
   aimX: number;
   aimY: number;
   contact: { x: number; y: number; z: number } | null;
+  variant: StrokeVariant;
 }
 
 export interface Player {
@@ -295,7 +334,7 @@ export interface Player {
 }
 
 export type SimEvent =
-  | { type: 'hit'; end: End; shot: ShotType; timing: ShotTiming; mph: number; rpm: number; serve: boolean; x: number; y: number; z: number; stretched: boolean; onTheRun: boolean }
+  | { type: 'hit'; end: End; shot: ShotType; timing: ShotTiming; mph: number; rpm: number; serve: boolean; x: number; y: number; z: number; stretched: boolean; onTheRun: boolean; variant: StrokeVariant }
   | { type: 'bounce'; x: number; y: number; z: number }
   | { type: 'net'; x: number }
   | { type: 'linecall'; x: number; y: number; margin: number; inCourt: boolean }
@@ -310,6 +349,7 @@ export interface SimConfig {
   practice?: boolean;
   rng?: () => number;
   gamesToWin?: number;
+  format?: MatchFormat;
   firstServer?: End;
 }
 
@@ -321,7 +361,7 @@ const CPU_LEVELS = [
 
 const newSwing = (): Swing => ({
   phase: 'idle', shot: 'topspin', hand: 'fh', serve: false, pressedAt: 0, startedAt: 0, contactAt: 0, endsAt: 0,
-  err: 0, power: 0, whiff: '', aimX: 0, aimY: 0, contact: null,
+  err: 0, power: 0, whiff: '', aimX: 0, aimY: 0, contact: null, variant: 'ground',
 });
 
 const newPlayer = (end: End): Player => ({
@@ -374,12 +414,16 @@ export class TennisSim {
     else this.setupPoint();
   }
 
-  get gamesToWin() { return this.cfg.gamesToWin ?? 3; }
+  get format(): MatchFormat { return this.cfg.format ?? { games: this.cfg.gamesToWin ?? 3, tiebreak: false }; }
+  get gamesToWin() { return this.format.games; }
+  /** Six games all in a full set: points are counted 1, 2, 3 and the first to seven by two wins. */
+  get inTiebreak() { return this.format.tiebreak && this.games.near === this.format.games && this.games.far === this.format.games; }
 
   isCpu(end: End) { return this.cfg.cpu?.[end] !== undefined; }
 
   /** "30", "AD" and so on for the scoreboard. */
   pointLabel(end: End) {
+    if (this.inTiebreak) return String(this.points[end]);
     const mine = this.points[end], theirs = this.points[other(end)];
     if (mine >= 3 && theirs >= 3) return mine > theirs ? 'AD' : '40';
     return POINT_NAMES[Math.min(mine, 3)];
@@ -489,6 +533,7 @@ export class TennisSim {
     } else {
       sw.contactAt = Math.max(this.t + 0.01, plan.t);
       sw.contact = { x: plan.x, y: plan.y, z: plan.z };
+      sw.variant = strokeVariant(plan.z, plan.bounces);
     }
   }
 
@@ -593,8 +638,10 @@ export class TennisSim {
 
   private validSample(s: PathSample, end: End) {
     if (s.y * endSign(end) <= 0.3) return false;
-    if (s.bounces === 1) return s.z >= 0.16 && s.z <= 2.2;
-    return s.bounces === 0 && s.z >= 0.7 && s.z <= 2.4 && Math.abs(s.y) < 8.5;
+    // Overheads reach a ball up to about 3.2 m, in the air or after a high bounce.
+    if (s.bounces === 1) return s.z >= 0.16 && s.z <= 3.1;
+    if (s.bounces !== 0 || s.z < 0.7) return false;
+    return s.z >= OVERHEAD_HEIGHT ? s.z <= 3.2 && Math.abs(s.y) < 11.5 : s.z <= 2.4 && Math.abs(s.y) < 8.5;
   }
 
   /** The spot where this player, from where they stand now, meets the ball most naturally. */
@@ -633,21 +680,23 @@ export class TennisSim {
   private tryContact(p: Player) {
     const b = this.ball;
     const dist = Math.hypot(b.x - p.x, b.y - p.y);
-    if (dist > REACH || b.z > 2.9 || b.z < 0.08 || b.bounces >= 2) {
+    if (dist > REACH || b.z > 3.3 || b.z < 0.08 || b.bounces >= 2) {
       this.events.push({ type: 'call', text: dist > REACH ? 'OUT OF REACH' : 'MISSED IT', x: p.x, y: p.y, end: p.end });
       if (this.isPractice && p.end === 'near') this.scorePractice(null);
       return;
     }
     p.swing.contact = { x: b.x, y: b.y, z: b.z };
+    p.swing.variant = strokeVariant(b.z, b.bounces);
     this.hitBall(p, dist);
   }
 
   private hitBall(p: Player, reach: number) {
     const sw = p.swing;
-    const spec = SHOTS[sw.shot];
+    const spec = variantSpec(sw.shot, sw.variant);
     const timing = gradeTiming(sw.err);
     const sign = endSign(p.end);
     const b = this.ball;
+    const smash = spec === SMASH;
 
     const stretch = clamp((reach - SWEET_REACH) / (REACH - SWEET_REACH), 0, 1);
     const lowBall = b.z < 0.6 ? 0.88 : 1;
@@ -657,7 +706,7 @@ export class TennisSim {
 
     // The direction held at the swing picks the target.
     const aimX = sw.aimX;
-    const pointed = this.aimTargets[p.end] ? shotTarget(sw.shot, this.aimTargets[p.end]!.x, this.aimTargets[p.end]!.y) : null;
+    const pointed = this.aimTargets[p.end] ? shotTarget(smash ? 'flat' : sw.shot, this.aimTargets[p.end]!.x, this.aimTargets[p.end]!.y) : null;
     const tx = pointed ? pointed.x : aimX !== 0 ? aimX * spec.maxAimX : clamp(-p.x * 0.25, -1.5, 1.5);
     // Up-screen goes deeper for the near player, down-screen for the far player.
     const depthInput = p.end === 'near' ? -sw.aimY : sw.aimY;
@@ -666,7 +715,7 @@ export class TennisSim {
     const curve = spec.curve * (tx >= b.x ? 1 : -1);
     // Aim with the spin this contact will really produce, or extra spin would pull a good shot short.
     const actual = { ...spec, spin: spec.spin * timing.spin };
-    const launch = correctForCurve(b, solveLaunch(b, tx, ty, speed, actual), curve, actual, tx, ty);
+    const launch = correctForCurve(b, solveLaunch(b, tx, ty, speed, actual, smash ? -16 * DEG : -6 * DEG), curve, actual, tx, ty);
     const handSign = sw.hand === 'fh' ? 1 : -1;
     const scatter = (this.rng() - 0.5) * (stretch * 5 + onTheRun * 3);
     const azimuth = (timing.pull * handSign * sign + scatter) * DEG;
@@ -695,7 +744,7 @@ export class TennisSim {
     this.afterLaunch(p.end);
     this.events.push({
       type: 'hit', end: p.end, shot: sw.shot, timing: timing.grade, mph: toMph(total), rpm: toRpm(b.spin), serve: false,
-      x: b.x, y: b.y, z: b.z, stretched: stretch > 0.5, onTheRun: onTheRun > 0.5,
+      x: b.x, y: b.y, z: b.z, stretched: stretch > 0.5, onTheRun: onTheRun > 0.5, variant: sw.variant,
     });
     if (this.isPractice && p.end === 'near') this.scorePractice(timing.grade);
   }
@@ -742,7 +791,7 @@ export class TennisSim {
     this.afterLaunch(p.end);
     this.events.push({
       type: 'hit', end: p.end, shot: sw.shot, timing: timing.grade, mph: toMph(launch.speed), rpm: toRpm(b.spin), serve: true,
-      x: b.x, y: b.y, z: b.z, stretched: false, onTheRun: false,
+      x: b.x, y: b.y, z: b.z, stretched: false, onTheRun: false, variant: 'overhead',
     });
   }
 
@@ -866,16 +915,21 @@ export class TennisSim {
     this.faults = 0;
     this.events.push({ type: 'point', winner, reason, rally: this.rally });
     const loser = other(winner);
+    const tiebreak = this.inTiebreak;
     this.points[winner]++;
-    if (this.points[winner] >= 4 && this.points[winner] - this.points[loser] >= 2) {
+    const toWin = tiebreak ? 7 : 4;
+    if (this.points[winner] >= toWin && this.points[winner] - this.points[loser] >= 2) {
       this.games[winner]++;
       this.points = { near: 0, far: 0 };
       this.server = other(this.server);
       this.events.push({ type: 'game', winner });
-      if (this.games[winner] >= (this.cfg.gamesToWin ?? 3)) {
+      if (setWon(this.games[winner], this.games[loser], this.format)) {
         this.matchWinner = winner;
         this.events.push({ type: 'match', winner });
       }
+    } else if (tiebreak && (this.points.near + this.points.far) % 2 === 1) {
+      // In a tiebreak the serve changes after the first point, then every two points.
+      this.server = other(this.server);
     }
   }
 
@@ -903,7 +957,7 @@ export class TennisSim {
     this.isServeBall = false;
     this.phase = 'rally';
     this.afterLaunch('far');
-    this.events.push({ type: 'hit', end: 'far', shot: 'topspin', timing: 'none', mph: toMph(launch.speed), rpm: toRpm(this.ball.spin), serve: false, x: 0.4, y: -11.4, z: 1.1, stretched: false, onTheRun: false });
+    this.events.push({ type: 'hit', end: 'far', shot: 'topspin', timing: 'none', mph: toMph(launch.speed), rpm: toRpm(this.ball.spin), serve: false, x: 0.4, y: -11.4, z: 1.1, stretched: false, onTheRun: false, variant: 'ground' });
   }
 
   private endPracticeBall(text: string, end: End) {

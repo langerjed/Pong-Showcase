@@ -9,7 +9,7 @@ import { Commentator, pointSituation } from './commentary';
 import type { Situation } from './commentary';
 import { InputDevice, mapGamepads, padEnd, shotForKey, SIDE_KEYS } from './input';
 import { CourtRenderer, H, project, SHOT_COLORS, unproject, W } from './render';
-import { REACH, shotTarget, TennisSim } from './sim';
+import { FORMATS, REACH, shotTarget, TennisSim } from './sim';
 import type { End, SimEvent } from './sim';
 
 const MODE_OPTIONS = ['1 PLAYER  vs  CPU', '2 PLAYERS  LOCAL', 'TIMING PRACTICE'];
@@ -18,6 +18,10 @@ const AI_NAMES = ['EASY', 'MEDIUM', 'HARD'];
 const AI_DESCS = ['Moves late, mistimes often', 'Solid baseline rallies', 'Fast, accurate, punishes short balls'];
 const AI_COLORS = ['#00ff88', '#ffaa00', '#ff2244'];
 const PRACTICE_BEST_KEY = 'pong_practice_best';
+const FORMAT_KEY = 'pong_match_format';
+type FormatName = keyof typeof FORMATS;
+const FORMAT_LABELS: Record<FormatName, string> = { quick: 'QUICK - FIRST TO 3 GAMES', set: 'ONE SET - TIEBREAK AT 6-6' };
+const FORMAT_SPOKEN: Record<FormatName, string> = { quick: 'First to three games.', set: 'One full set, with a tiebreak at six games all.' };
 const PERFECT_COLOR = '#39e36f';
 const SHOT_LABELS: Record<ShotType, string> = { topspin: 'TOPSPIN', flat: 'FLAT', slice: 'SLICE', lob: 'LOB', drop: 'DROP SHOT' };
 const SERVE_LABELS: Partial<Record<ShotType, string>> = { flat: 'FLAT SERVE', topspin: 'KICK SERVE', slice: 'SLICE SERVE' };
@@ -50,6 +54,7 @@ export class PongEngine {
   onCommentaryReset?: () => void;
 
   private pauseSelection = 0;
+  matchFormat: FormatName = 'quick';
   private resumeState: GameState = GameState.PLAYING;
   private gameOverAt = 0;
 
@@ -59,6 +64,8 @@ export class PongEngine {
   private heldPadKeys = new Set<string>();
   private padMove: Record<End, { x: number; y: number }> = { near: { x: 0, y: 0 }, far: { x: 0, y: 0 } };
   private aim: { x: number; y: number } | null = null;
+  private onScreen = true;
+  private visibility: IntersectionObserver | null = null;
   private mouseHeldKey: string | null = null;
   private drag: { startX: number; startY: number; baseX: number; baseY: number } | null = null;
   private touchPointers = new Map<number, { end: End; startX: number; startY: number; x: number; y: number }>();
@@ -96,6 +103,8 @@ export class PongEngine {
     try {
       this.winStreak = parseInt(localStorage.getItem('jedai_streak') || '0') || 0;
       this.matchHistory = JSON.parse(localStorage.getItem('jedai_history') || '[]');
+      const savedFormat = localStorage.getItem(FORMAT_KEY);
+      if (savedFormat === 'quick' || savedFormat === 'set') this.matchFormat = savedFormat;
     } catch { /* ignore */ }
     document.addEventListener('keydown', this.keydownHandler);
     document.addEventListener('keyup', this.keyupHandler);
@@ -108,6 +117,14 @@ export class PongEngine {
     canvas.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('gamepadconnected', this.padConnectHandler);
     window.addEventListener('gamepaddisconnected', this.padDisconnectHandler);
+    if (typeof IntersectionObserver === 'function') {
+      this.visibility = new IntersectionObserver(entries => {
+        this.onScreen = entries.some(entry => entry.isIntersecting);
+        // Scrolling away mid-point pauses the match rather than letting the opponent play on unseen.
+        if (!this.onScreen && (this.state === GameState.PLAYING || this.state === GameState.SERVE)) this.pauseGame();
+      });
+      this.visibility.observe(canvas);
+    }
     if (window.matchMedia?.('(pointer: coarse)').matches) this.lastInput = 'touch';
   }
 
@@ -124,6 +141,7 @@ export class PongEngine {
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('gamepadconnected', this.padConnectHandler);
     window.removeEventListener('gamepaddisconnected', this.padDisconnectHandler);
+    this.visibility?.disconnect();
   }
 
   start() {
@@ -163,6 +181,7 @@ export class PongEngine {
           else if (this.menuSelection === 1) this.startGame(true, false);
           else { this.difficultySelection = 1; this.setState(GameState.DIFFICULTY); }
         }
+        if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'a' || key === 'd') this.toggleFormat();
         if (key === 'Escape') this.setState(GameState.TITLE, true);
         break;
       case GameState.DIFFICULTY:
@@ -285,7 +304,9 @@ export class PongEngine {
     if (e.pointerType === 'mouse') {
       // In a rally, hold the left button for topspin and the right for slice, as with the keys.
       if (this.inPlay() && (e.button === 0 || e.button === 2)) {
-        this.mouseHeldKey = e.button === 0 ? SIDE_KEYS.near.topspin : SIDE_KEYS.near.slice;
+        // A two-finger click or Control-click on a Mac trackpad counts as the right button.
+        const secondary = e.button === 2 || e.ctrlKey;
+        this.mouseHeldKey = secondary ? SIDE_KEYS.near.slice : SIDE_KEYS.near.topspin;
         this.pressKey(this.mouseHeldKey);
         // Press anywhere and drag: the target moves with the drag, and letting go swings.
         const start = this.toCanvasPoint(e.clientX, e.clientY);
@@ -361,6 +382,7 @@ export class PongEngine {
         break;
       case GameState.MODE_SELECT: {
         if (goBack) { this.pressKey('Escape'); this.releaseKey('Escape'); break; }
+        if (inRow(this.formatRowY(), 220, 18)) { this.toggleFormat(); break; }
         const row = MODE_OPTIONS.findIndex((_, i) => inRow(this.modeRowY(i), 220, 25));
         if (row >= 0) { this.menuSelection = row; this.pressKey('Enter'); this.releaseKey('Enter'); }
         break;
@@ -379,7 +401,16 @@ export class PongEngine {
     }
   }
 
-  private modeRowY(index: number) { return 215 + index * 70; }
+  private modeRowY(index: number) { return 205 + index * 66; }
+  private formatRowY() { return 430; }
+
+  private toggleFormat() {
+    this.matchFormat = this.matchFormat === 'quick' ? 'set' : 'quick';
+    this.audio.menuSelect();
+    try {
+      localStorage.setItem(FORMAT_KEY, this.matchFormat);
+    } catch { /* ignore */ }
+  }
   private difficultyRowY(index: number) { return 200 + index * 84; }
   private pauseRowY(index: number) { return H / 2 + 30 + index * 44; }
 
@@ -407,6 +438,7 @@ export class PongEngine {
       practice,
       cpu: twoPlayer || practice ? {} : { far: this.aiDifficulty },
       firstServer: 'near',
+      format: FORMATS[this.matchFormat],
     });
     this.onCommentaryReset?.();
     this.commentator = new Commentator(this.spokenNames());
@@ -414,7 +446,7 @@ export class PongEngine {
     this.situationKey = this.scoreKey();
     this.servedBy = this.sim.server;
     const detail = twoPlayer ? '' : `, set to ${AI_NAMES[this.aiDifficulty].toLowerCase()} today`;
-    this.onCommentary?.(this.commentator.opening(practice, detail));
+    this.onCommentary?.(this.commentator.opening(practice, detail, FORMAT_SPOKEN[this.matchFormat]));
     if (practice) {
       try {
         this.sim.practice.best = parseInt(localStorage.getItem(PRACTICE_BEST_KEY) || '0') || 0;
@@ -492,7 +524,7 @@ export class PongEngine {
       if (key !== this.situationKey) {
         this.situationKey = key;
         this.servedBy = sim.server;
-        this.situation = pointSituation({ points: sim.points, games: sim.games, server: sim.server, gamesToWin: sim.gamesToWin });
+        this.situation = pointSituation({ points: sim.points, games: sim.games, server: sim.server, gamesToWin: sim.gamesToWin, format: sim.format });
         if (this.situation) this.onCommentary?.(this.commentator.situation(this.situation));
       }
     }
@@ -535,7 +567,11 @@ export class PongEngine {
         }
         this.rumble(event.end, perfect ? 0.9 : event.shot === 'flat' ? 0.5 : 0.2, 0.3, perfect ? 170 : 70);
         if (human) {
-          const type = event.serve ? SERVE_LABELS[event.shot] ?? 'SERVE' : SHOT_LABELS[event.shot];
+          const plain = event.shot !== 'lob' && event.shot !== 'drop';
+          const type = event.serve
+            ? SERVE_LABELS[event.shot] ?? 'SERVE'
+            : plain && event.variant === 'overhead' ? 'SMASH'
+            : event.variant === 'volley' ? `${SHOT_LABELS[event.shot]} VOLLEY` : SHOT_LABELS[event.shot];
           const stretched = event.stretched ? '  STRETCHED' : event.onTheRun ? '  ON THE RUN' : '';
           this.readout = {
             text: `${type}  ${event.mph} MPH  ${event.rpm} RPM  ${event.timing.toUpperCase()}${stretched}`,
@@ -674,6 +710,18 @@ export class PongEngine {
 
   // ---- Main loop ----
   private loop = (now: number) => {
+    // Kind to laptop batteries: nothing runs while the game is scrolled away or the tab is hidden,
+    // play is capped at 60 frames a second even on 120 Hz screens, and menus at 30.
+    if (!this.onScreen || document.hidden) {
+      this.lastTime = now;
+      this.animId = requestAnimationFrame(this.loop);
+      return;
+    }
+    const frameGap = this.inPlay() ? 1000 / 62 : 1000 / 31;
+    if (now - this.lastTime < frameGap) {
+      this.animId = requestAnimationFrame(this.loop);
+      return;
+    }
     const dt = Math.min((now - this.lastTime) / 1000, 0.05);
     this.lastTime = now;
     this.time += dt;
@@ -867,6 +915,7 @@ export class PongEngine {
       this.text(String(sim.games[end]), x + 176, rowY, 11, '#ffffff', 'right');
       this.text(sim.pointLabel(end), x + 224, rowY, 11, '#d6f53c', 'right');
     });
+    if (sim.inTiebreak) this.platedText('TIEBREAK', x + 116, y + rowH * 2 + 24, 8, '#d6f53c');
   }
 
   private drawOverlays() {
@@ -963,6 +1012,9 @@ export class PongEngine {
     this.dim();
     this.drawHeading('SELECT MODE');
     MODE_OPTIONS.forEach((option, i) => this.menuRow(option, this.modeRowY(i), this.menuSelection === i, '#d7fa59'));
+    this.plate(W / 2 - 220, this.formatRowY() - 18, 440, 32, 0.5);
+    this.text(`MATCH:  <  ${FORMAT_LABELS[this.matchFormat]}  >`, W / 2, this.formatRowY() + 4, 9, '#d6f53c');
+    this.text(this.prompt('LEFT/RIGHT TO CHANGE', 'D-PAD LEFT/RIGHT TO CHANGE', 'TAP TO CHANGE'), W / 2, this.formatRowY() + 30, 7, 'rgba(255,255,255,0.45)');
     if (this.winStreak > 0) this.text(`WIN STREAK: ${this.winStreak}`, W / 2, H - 76, 10, '#FFD700');
     this.menuFooter();
   }

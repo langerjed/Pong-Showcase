@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 const { project, unproject } = await import('../.test-build/render.js');
-const { correctForCurve, serveTypeFor, shotTarget, COURT, courtMargin, gradeTiming, isIn, LINES, MARK_RADIUS, netHeightAt, serviceMargin, SHOTS, solveLaunch, stepBall, TennisSim, TOSS_IDEAL, toMph, toRpm, WINDOW } = await import('../.test-build/sim.js');
+const { FORMATS, setWon, strokeVariant, variantSpec, correctForCurve, serveTypeFor, shotTarget, COURT, courtMargin, gradeTiming, isIn, LINES, MARK_RADIUS, netHeightAt, serviceMargin, SHOTS, solveLaunch, stepBall, TennisSim, TOSS_IDEAL, toMph, toRpm, WINDOW } = await import('../.test-build/sim.js');
 const { applyDeadzone, mapGamepads, padEnd, shotForKey } = await import('../.test-build/input.js');
 const { fallbackCommentary } = await import('../.test-build/announcer.js');
 const { Commentator, pointSituation } = await import('../.test-build/commentary.js');
@@ -544,4 +544,120 @@ test('the button you hold decides the serve, and each type plays differently', (
   for (const serve of [flat, kick, slice]) assert.ok(serve.landing.y < 0 && serve.landing.y > -COURT.serviceLine && serve.landing.x < 0);
   assert.equal(serveTypeFor('lob'), 'topspin');
   assert.equal(serveTypeFor('drop'), 'slice');
+});
+
+test('contact height and bounce decide groundstroke, volley or overhead', () => {
+  assert.equal(strokeVariant(1, 1), 'ground');
+  assert.equal(strokeVariant(1.2, 0), 'volley');
+  assert.equal(strokeVariant(2.6, 0), 'overhead');
+  assert.equal(strokeVariant(2.6, 1), 'overhead');
+  assert.ok(variantSpec('topspin', 'overhead').speed > SHOTS.flat.speed, 'a smash is the hardest hit in the game');
+  assert.ok(variantSpec('topspin', 'volley').speed < SHOTS.topspin.speed, 'a volley is punched, not swung');
+  assert.equal(variantSpec('lob', 'overhead'), SHOTS.lob, 'a lob stays a lob');
+  assert.equal(variantSpec('drop', 'volley'), SHOTS.drop, 'a drop volley keeps its touch');
+});
+
+/** A practice sim where the coach sends one chosen shot to the near half, and the near player waits at a set spot. */
+function incoming(shot, ty, standY) {
+  const sim = new TennisSim({ practice: true, rng: seeded(4) });
+  const spec = SHOTS[shot];
+  sim.ball = { ...sim.ball, x: 0, y: -11, z: 1, bounces: 0, netted: false, spin: spec.spin, curve: 0, e: spec.bounceE, f: spec.bounceF };
+  const launch = solveLaunch(sim.ball, 0.5, ty, spec.speed * 0.8, spec);
+  Object.assign(sim.ball, { vx: launch.vx, vy: launch.vy, vz: launch.vz });
+  sim.ballShot = shot;
+  sim.events = [];
+  sim.players.near.y = standY;
+  sim.afterLaunch('far');
+  return sim;
+}
+
+function strikeAt(sim, shot, pick) {
+  const p = sim.players.near;
+  // Pick the sample that matches the stroke under test, then stand beside it.
+  const target = sim.path.find(pick);
+  assert.ok(target, 'a reachable sample exists');
+  p.x = target.x - 0.5; p.y = target.y + 0.2;
+  sim.press('near', shot);
+  let released = false;
+  for (let i = 0; i < 1200; i++) {
+    p.x = target.x - 0.5; p.y = target.y + 0.2; p.vx = 0; p.vy = 0;
+    sim.plans.near = target;
+    if (!released && sim.t >= target.t) { sim.release('near'); released = true; }
+    sim.tick(1 / 120);
+    if (sim.events.some(e => e.type === 'call')) break;
+  }
+  return { hit: sim.events.find(e => e.type === 'hit' && e.end === 'near'), call: sim.events.find(e => e.type === 'call')?.text };
+}
+
+test('a short lob can be smashed away', () => {
+  const sim = incoming('lob', 6, 6);
+  const { hit, call } = strikeAt(sim, 'topspin', s => s.bounces === 0 && s.z > 2.4 && s.z < 3.1 && s.vz < 0 && s.y > 4);
+  assert.equal(hit.variant, 'overhead');
+  assert.ok(hit.mph > 75, `smash pace ${hit.mph}`);
+  assert.equal(call, 'IN');
+});
+
+test('a ball taken in the air at the net is a punched volley that lands in', () => {
+  const sim = incoming('topspin', 9, 5);
+  const { hit, call } = strikeAt(sim, 'flat', s => s.bounces === 0 && s.y > 4 && s.y < 7 && s.z > 0.9 && s.z < 2);
+  assert.equal(hit.variant, 'volley');
+  assert.equal(call, 'IN');
+});
+
+test('a full set is won by two games, or seven-six through a tiebreak', () => {
+  const set = FORMATS.set;
+  assert.ok(!setWon(6, 5, set));
+  assert.ok(setWon(6, 4, set));
+  assert.ok(setWon(7, 5, set));
+  assert.ok(setWon(7, 6, set));
+  assert.ok(setWon(3, 2, FORMATS.quick));
+});
+
+test('six games all goes to a tiebreak: first to seven by two, serve changing every two points', () => {
+  const sim = new TennisSim({ rng: seeded(), firstServer: 'near', format: FORMATS.set });
+  const win = (end, n = 1) => { for (let i = 0; i < n; i++) sim.awardPoint(end, 'test'); };
+  for (let g = 0; g < 6; g++) { win('near', 4); win('far', 4); }
+  assert.deepEqual(sim.games, { near: 6, far: 6 });
+  assert.ok(sim.inTiebreak);
+  assert.equal(sim.pointLabel('near'), '0');
+  const first = sim.server;
+  win('near');
+  assert.notEqual(sim.server, first, 'serve changes after the first point');
+  const second = sim.server;
+  win('far');
+  assert.equal(sim.server, second, 'then holds for a second point');
+  win('near');
+  assert.notEqual(sim.server, second);
+  assert.equal(sim.pointLabel('near'), '2');
+  win('near', 4);
+  assert.equal(sim.matchWinner, null, 'six points is not enough');
+  win('near');
+  assert.equal(sim.matchWinner, 'near');
+  assert.deepEqual(sim.games, { near: 7, far: 6 });
+});
+
+test('match point and tiebreak calls follow the set format', () => {
+  const set = { server: 'near', gamesToWin: 6, format: FORMATS.set };
+  assert.equal(pointSituation({ ...set, points: { near: 3, far: 0 }, games: { near: 5, far: 4 } }).kind, 'match-point');
+  assert.equal(pointSituation({ ...set, points: { near: 3, far: 0 }, games: { near: 5, far: 5 } }).kind, 'game-point', 'six-five does not win a set');
+  assert.equal(pointSituation({ ...set, points: { near: 6, far: 5 }, games: { near: 6, far: 6 } }).kind, 'match-point');
+  assert.equal(pointSituation({ ...set, points: { near: 5, far: 5 }, games: { near: 6, far: 6 } }), null);
+  const voice = new Commentator(names);
+  const base = { winner: 'near', reason: 'winner', rally: 3, situation: null, gameWon: true, matchWon: false, server: 'near', games: { near: 6, far: 6 } };
+  assert.match(voice.result(base), /six games all.*tiebreak/i);
+  assert.match(voice.opening(false, '', 'One full set, with a tiebreak at six games all.'), /one full set/i);
+});
+
+test('two computer players finish a full set', () => {
+  const sim = new TennisSim({ cpu: { near: 1, far: 1 }, rng: seeded(21), format: FORMATS.set });
+  let smashes = 0;
+  for (let i = 0; i < 120 * 60 * 90 && !sim.matchWinner; i++) {
+    sim.tick(1 / 120);
+    for (const e of sim.events) if (e.type === 'hit' && e.variant === 'overhead' && !e.serve) smashes++;
+    sim.events = [];
+  }
+  assert.ok(sim.matchWinner, 'set finished');
+  const { near, far } = sim.games;
+  assert.ok(setWon(Math.max(near, far), Math.min(near, far), FORMATS.set), `final ${near}-${far}`);
+  assert.ok(smashes > 0, 'high balls get put away overhead');
 });

@@ -8,7 +8,7 @@
 import type { ShotType } from './types';
 
 export type V3 = [number, number, number];
-export type StrokeName = ShotType | 'serve';
+export type StrokeName = ShotType | 'serve' | 'volley' | 'smash';
 
 interface Key {
   /** Position on the timeline: 0 is the backswing, 1 is contact, 2 is the end of the follow-through. */
@@ -86,6 +86,28 @@ export const STROKES: Record<StrokeName, Stroke> = {
       { s: 1, head: [0, 0, 0], dir: CONTACT_DIR, tilt: 1 },
       { s: 1.3, head: [-0.02, 0.2, -0.08], dir: [0.8, 0.5, 0.2], tilt: 1.1 },
       { s: 2, head: [-0.03, 0.26, -0.1], dir: [0.72, 0.62, 0.28], tilt: 1.15 },
+    ],
+  },
+  // At the net: a short backswing and a firm punch through the ball, finishing out in front.
+  volley: {
+    turn: 0.45, crouchBack: 0.18, crouchFinish: 0.16,
+    keys: [
+      { s: 0, head: [0.2, -0.32, 0.22], dir: [0.55, -0.15, 0.8], tilt: 0.3 },
+      { s: 0.6, head: [0.1, -0.16, 0.1], dir: [0.75, 0.05, 0.62], tilt: 0.3 },
+      { s: 1, head: [0, 0, 0], dir: [0.82, 0.35, 0.45], tilt: 0.25 },
+      { s: 1.3, head: [-0.02, 0.32, -0.06], dir: [0.7, 0.55, 0.42], tilt: 0.25 },
+      { s: 2, head: [-0.04, 0.4, -0.1], dir: [0.65, 0.6, 0.45], tilt: 0.25 },
+    ],
+  },
+  // Like a serve without the toss: racket up and back, down behind the head, then snapped up through the ball.
+  smash: {
+    turn: 1, crouchBack: 0.18, crouchFinish: 0.08,
+    keys: [
+      { s: 0, head: [0.35, -0.3, 2.1], dir: [0.1, -0.3, 0.95], tilt: 0, absolute: true },
+      { s: 0.55, head: [0.33, -0.55, 1.35], dir: [0, -0.2, -0.97], tilt: 0, absolute: true },
+      { s: 1, head: [0, 0, 0], dir: [0.1, 0.3, 0.95], tilt: -0.2 },
+      { s: 1.3, head: [0.2, 0.8, 1.25], dir: [-0.1, 0.8, -0.58], tilt: -0.6, absolute: true },
+      { s: 2, head: [-0.5, 0.35, 0.72], dir: [-0.6, 0.4, -0.7], tilt: -0.5, absolute: true },
     ],
   },
   // Trophy pose, the racket dropping down the back, up to full reach, then pronating down across the body.

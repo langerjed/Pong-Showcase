@@ -26,6 +26,8 @@ const SHOT_TONES: Record<ShotType, ToneOptions> = {
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
+  /** One shared second of noise, played from a random point, instead of a new buffer for every bounce. */
+  private noiseBuffer: AudioBuffer | null = null;
 
   init() {
     if (!this.ctx) {
@@ -63,12 +65,14 @@ export class AudioEngine {
 
   private noise(duration: number, volume: number, filterFreq: number, pan = 0, attack = 0.004) {
     if (!this.ctx) return;
-    const length = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
-    const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    if (!this.noiseBuffer) {
+      const length = this.ctx.sampleRate * 2;
+      this.noiseBuffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const data = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    }
     const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.value = filterFreq;
@@ -88,7 +92,8 @@ export class AudioEngine {
     } else {
       gain.connect(this.ctx.destination);
     }
-    source.start();
+    const offset = Math.random() * Math.max(0, this.noiseBuffer.duration - duration);
+    source.start(0, offset, duration);
   }
 
   /** A racket thwack: a felt-and-string noise burst over a short body tone that differs per stroke. */

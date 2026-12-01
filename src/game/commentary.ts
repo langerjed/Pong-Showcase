@@ -4,13 +4,16 @@
 //  Spoken only at the start of play and on big moments.
 // ============================================================
 
-import type { End } from './sim';
+import { setWon } from './sim';
+import type { End, MatchFormat } from './sim';
 
 export interface ScoreState {
   points: Record<End, number>;
   games: Record<End, number>;
   server: End;
   gamesToWin: number;
+  /** Defaults to first to gamesToWin with no tiebreak. */
+  format?: MatchFormat;
 }
 
 export interface Situation {
@@ -26,14 +29,24 @@ export interface Situation {
 const otherEnd = (end: End): End => (end === 'near' ? 'far' : 'near');
 
 export function pointSituation(score: ScoreState): Situation | null {
+  const format = score.format ?? { games: score.gamesToWin, tiebreak: false };
   const { near, far } = score.points;
+  const tiebreak = format.tiebreak && score.games.near === format.games && score.games.far === format.games;
+  if (tiebreak) {
+    // Tiebreak points are counted up to seven, win by two, and every chance to win it is a match point.
+    const leader: End = near > far ? 'near' : 'far';
+    const mine = score.points[leader], theirs = score.points[otherEnd(leader)];
+    if (mine < 6 || mine === theirs) return null;
+    return { kind: 'match-point', end: leader, chances: mine - theirs, advantage: false, repeatDeuce: false };
+  }
   if (near >= 3 && near === far) {
     return { kind: 'deuce', end: null, chances: 0, advantage: false, repeatDeuce: near > 3 };
   }
   const leader: End = near > far ? 'near' : 'far';
   const mine = score.points[leader], theirs = score.points[otherEnd(leader)];
   if (mine < 3) return null;
-  const kind = score.games[leader] + 1 >= score.gamesToWin ? 'match-point' : leader === score.server ? 'game-point' : 'break-point';
+  const winsMatch = setWon(score.games[leader] + 1, score.games[otherEnd(leader)], format);
+  const kind = winsMatch ? 'match-point' : leader === score.server ? 'game-point' : 'break-point';
   return { kind, end: leader, chances: mine - theirs, advantage: theirs >= 3, repeatDeuce: false };
 }
 
@@ -51,7 +64,7 @@ export interface PointResult {
   games: Record<End, number>;
 }
 
-const NUMBER_WORDS = ['nil', 'one', 'two', 'three', 'four', 'five', 'six'];
+const NUMBER_WORDS = ['nil', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const count = (n: number) => ['', 'a', 'two', 'three'][n] ?? String(n);
 
@@ -70,14 +83,14 @@ export class Commentator {
     return lines[index % lines.length];
   }
 
-  opening(practice: boolean, opponentDetail: string) {
+  opening(practice: boolean, opponentDetail: string, formatLine = 'First to three games.') {
     if (practice) {
       return this.pick('practice', [
         'Right then, a spot of practice. Watch the ball, and let us see about that timing.',
       ]);
     }
     return this.pick('opening', [
-      `Good afternoon, and welcome to Centre Court. A lovely day for it. ${capitalise(this.names.near)} takes on ${this.names.far}${opponentDetail}. First to three games. Quiet please.`,
+      `Good afternoon, and welcome to Centre Court. A lovely day for it. ${capitalise(this.names.near)} takes on ${this.names.far}${opponentDetail}. ${formatLine} Quiet please.`,
     ]);
   }
 
@@ -111,7 +124,10 @@ export class Commentator {
 
   private gameScore(result: PointResult) {
     const mine = result.games[result.winner], theirs = result.games[otherEnd(result.winner)];
-    if (mine === theirs) return `${capitalise(NUMBER_WORDS[mine] ?? String(mine))} games all.`;
+    if (mine === theirs) {
+      const all = `${capitalise(NUMBER_WORDS[mine] ?? String(mine))} games all.`;
+      return mine === 6 ? `${all} And we are going to a tiebreak!` : all;
+    }
     const word = (n: number) => NUMBER_WORDS[n] ?? String(n);
     const high = Math.max(mine, theirs), low = Math.min(mine, theirs);
     const leader = this.names[mine > theirs ? result.winner : otherEnd(result.winner)];

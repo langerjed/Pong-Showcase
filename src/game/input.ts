@@ -93,6 +93,8 @@ export function mapGamepads(pads: readonly PadLike[], ctx: PadContext): PadFrame
     } else if (start) {
       keys.add(' ');
     }
+    if (dpadX < 0 || stickX < -MENU_STICK_THRESHOLD) keys.add(map.left);
+    if (dpadX > 0 || stickX > MENU_STICK_THRESHOLD) keys.add(map.right);
     if (dpadY < 0 || stickY < -MENU_STICK_THRESHOLD) keys.add(map.up);
     if (dpadY > 0 || stickY > MENU_STICK_THRESHOLD) keys.add(map.down);
     if (isDown(pad, BTN.a)) keys.add(' ');
