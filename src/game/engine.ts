@@ -7,7 +7,7 @@ import { GameState } from './types';
 import type { AnnouncerEvent, ShotTiming, ShotType } from './types';
 import { Commentator, pointSituation } from './commentary';
 import type { Situation } from './commentary';
-import { InputDevice, mapGamepads, padEnd, shotForKey, SIDE_KEYS } from './input';
+import { canvasPoint, InputDevice, mapGamepads, padEnd, shotForKey, SIDE_KEYS, stickVector } from './input';
 import { CourtRenderer, H, project, SHOT_COLORS, unproject, W } from './render';
 import { FORMATS, REACH, shotTarget, TennisSim } from './sim';
 import type { End, SimEvent } from './sim';
@@ -300,6 +300,11 @@ export class PongEngine {
     if (this.inPlay()) e.preventDefault();
   };
 
+  /** Capture can throw if the pointer has already ended; the press still counts without it. */
+  private capturePointer(id: number) {
+    try { this.canvas.setPointerCapture?.(id); } catch { /* the pointer already ended */ }
+  }
+
   private onPointerDown = (e: PointerEvent) => {
     if (e.pointerType === 'mouse') {
       // In a rally, hold the left button for topspin and the right for slice, as with the keys.
@@ -313,7 +318,7 @@ export class PongEngine {
         const base = this.aim ?? { x: 0, y: -8.5 };
         this.drag = { startX: start.x, startY: start.y, baseX: base.x, baseY: base.y };
         this.aim = base;
-        this.canvas.setPointerCapture?.(e.pointerId);
+        this.capturePointer(e.pointerId);
       }
       return;
     }
@@ -326,7 +331,7 @@ export class PongEngine {
     if (!this.twoPlayer && this.updateAim(e.clientX, e.clientY)) return;
     const end: End = this.twoPlayer && point.y < H * 0.42 ? 'far' : 'near';
     this.touchPointers.set(e.pointerId, { end, startX: point.x, startY: point.y, x: point.x, y: point.y });
-    this.canvas.setPointerCapture?.(e.pointerId);
+    this.capturePointer(e.pointerId);
   };
 
   private onPointerMove = (e: PointerEvent) => {
@@ -362,16 +367,16 @@ export class PongEngine {
   private touchMove(end: End) {
     for (const touch of this.touchPointers.values()) {
       if (touch.end !== end) continue;
-      const dx = (touch.x - touch.startX) / 45, dy = (touch.y - touch.startY) / 45;
-      const size = Math.hypot(dx, dy);
-      return size > 1 ? { x: dx / size, y: dy / size } : { x: dx, y: dy };
+      return stickVector(touch.x - touch.startX, touch.y - touch.startY);
     }
     return null;
   }
 
   handleClick(clientX: number, clientY: number) {
     this.audio.init();
-    const { x, y } = this.toCanvasPoint(clientX, clientY);
+    const point = canvasPoint(this.canvas.getBoundingClientRect(), clientX, clientY, W, H);
+    if (!point) return;
+    const { x, y } = point;
     const inRow = (rowY: number, halfWidth: number, halfHeight: number) => Math.abs(x - W / 2) <= halfWidth && Math.abs(y - rowY) <= halfHeight;
     const goBack = y > H - 60;
     switch (this.state) {

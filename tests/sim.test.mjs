@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 const { project, unproject } = await import('../.test-build/render.js');
 const { FORMATS, setWon, strokeVariant, variantSpec, correctForCurve, serveTypeFor, shotTarget, COURT, courtMargin, gradeTiming, isIn, LINES, MARK_RADIUS, netHeightAt, serviceMargin, SHOTS, solveLaunch, stepBall, TennisSim, TOSS_IDEAL, toMph, toRpm, WINDOW } = await import('../.test-build/sim.js');
-const { applyDeadzone, mapGamepads, padEnd, shotForKey } = await import('../.test-build/input.js');
+const { applyDeadzone, canvasPoint, mapGamepads, padEnd, shotForKey, stickVector } = await import('../.test-build/input.js');
 const { fallbackCommentary } = await import('../.test-build/announcer.js');
 const { Commentator, pointSituation } = await import('../.test-build/commentary.js');
 const { bodyPose, samplePose, swingTimeline } = await import('../.test-build/strokes.js');
@@ -660,4 +660,30 @@ test('two computer players finish a full set', () => {
   const { near, far } = sim.games;
   assert.ok(setWon(Math.max(near, far), Math.min(near, far), FORMATS.set), `final ${near}-${far}`);
   assert.ok(smashes > 0, 'high balls get put away overhead');
+});
+
+test('taps map into canvas units, and taps outside the canvas are ignored', () => {
+  // A phone-sized canvas: 323 by 242 CSS pixels showing the 800 by 600 game.
+  const rect = { left: 26, top: 387, width: 323, height: 242.25 };
+  const centre = canvasPoint(rect, 26 + 161.5, 387 + 121.125, 800, 600);
+  assert.ok(Math.abs(centre.x - 400) < 1e-9 && Math.abs(centre.y - 300) < 1e-9);
+  // The commentary box under the court must not count as the "tap here to go back" strip.
+  assert.equal(canvasPoint(rect, 100, 387 + 260, 800, 600), null);
+  assert.equal(canvasPoint(rect, 10, 400, 800, 600), null);
+  // Edges still count, and a canvas with no size yet maps nothing.
+  assert.deepEqual(canvasPoint(rect, 26, 387, 800, 600), { x: 0, y: 0 });
+  assert.equal(canvasPoint({ left: 0, top: 0, width: 0, height: 0 }, 0, 0, 800, 600), null);
+});
+
+test('the touch joystick scales with drag distance and caps at full speed', () => {
+  assert.deepEqual(stickVector(0, 0), { x: 0, y: 0 });
+  const half = stickVector(22.5, 0);
+  assert.ok(Math.abs(half.x - 0.5) < 1e-9 && half.y === 0);
+  // Dragging far past the ring never runs faster than full speed, in any direction.
+  for (const [dx, dy] of [[200, 0], [-90, 90], [0, -400], [30, 40]]) {
+    const v = stickVector(dx, dy);
+    assert.ok(Math.hypot(v.x, v.y) <= 1 + 1e-9);
+  }
+  const diagonal = stickVector(-90, 90);
+  assert.ok(Math.abs(diagonal.x + Math.SQRT1_2) < 1e-9 && Math.abs(diagonal.y - Math.SQRT1_2) < 1e-9);
 });

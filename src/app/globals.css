@@ -114,4 +114,30 @@ a { color: inherit; text-decoration: none; }
   .footer { font-size: 6px; letter-spacing: .08em; }.footer span:first-child { max-width: 125px; line-height: 1.6; }
 }
 
+/* Touch screens: the scanline and vignette layers are decoration that phones would composite every frame. */
+@media (pointer: coarse) { .crt-overlay, .crt-vignette { display: none; } }
+
+/* Phone, upright: commentary sits under the court instead of covering the far half, where you aim. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .game-wrapper { flex-wrap: wrap; }
+  .announcer-chip { position: relative; order: 2; top: auto; left: auto; width: 100%; margin-top: 6px; }
+  /* A fixed four lines, so a long line never pushes the shot buttons around mid-rally. */
+  .announcer-chip p { max-width: calc(100% - 60px); height: 5.2em; font-size: 10px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+}
+
+/* Phone on its side: the court fills the height and the shot buttons and commentary move to a column on the right. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  .game-screen { display: flex; align-items: stretch; gap: 8px; }
+  .game-wrapper { position: static; flex: 0 0 auto; width: min(calc(100% - 158px), calc((100vh - 64px) * 4 / 3)); margin: 0; }
+  .announcer-chip { top: 6px; left: auto; right: 6px; width: 150px; padding: 6px 7px 7px; }
+  .announcer-chip p { max-width: none; margin-bottom: 18px; font-size: 8px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .touch-pad { flex: 1 1 150px; min-width: 150px; padding: 92px 6px 6px; border-top: 0; border-left: 1px solid var(--line); align-content: end; gap: 6px; }
+  .touch-tip { display: none; }
+  .touch-utility { justify-content: flex-end; }
+  .touch-sides { flex-direction: column; gap: 8px; }
+  .touch-cluster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .touch-shot { min-height: 44px; }
+  .touch-topspin { grid-column: 1 / -1; }
+}
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }

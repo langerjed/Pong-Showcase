@@ -103,3 +103,23 @@ export function mapGamepads(pads: readonly PadLike[], ctx: PadContext): PadFrame
 
   return { keys, move };
 }
+
+export interface RectLike { left: number; top: number; width: number; height: number }
+
+/**
+ * Maps a screen point into canvas units, or null when it falls outside the canvas.
+ * The page passes every tap in the game box along, including ones on the commentary under the court.
+ */
+export function canvasPoint(rect: RectLike, clientX: number, clientY: number, width: number, height: number) {
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const x = ((clientX - rect.left) / rect.width) * width;
+  const y = ((clientY - rect.top) / rect.height) * height;
+  return x < 0 || y < 0 || x > width || y > height ? null : { x, y };
+}
+
+/** The touch joystick: a drag from where the finger landed, full speed at `radius` canvas pixels and capped there. */
+export function stickVector(dx: number, dy: number, radius = 45) {
+  const x = dx / radius, y = dy / radius;
+  const size = Math.hypot(x, y);
+  return size > 1 ? { x: x / size, y: y / size } : { x, y };
+}

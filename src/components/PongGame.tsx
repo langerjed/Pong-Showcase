@@ -170,8 +170,9 @@ export default function PongGame() {
   const holdButton = (key: string) => ({
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
       event.preventDefault();
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      // Press first: capture can throw if the pointer has already gone, and the shot must still count.
       pressKey(key);
+      try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* the pointer already ended */ }
     },
     onPointerUp: () => releaseKey(key),
     onPointerCancel: () => releaseKey(key),
