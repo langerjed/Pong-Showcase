@@ -17,7 +17,7 @@ Checks: `npm test` (game rules and physics), `npm run lint`, and `npm run build`
 
 ## Deploy
 
-See [DEPLOY.md](DEPLOY.md). Vercel's free Hobby plan is the simplest option.
+See [DEPLOY.md](DEPLOY.md): it deploys to Railway with no config file or environment variables.
 
 ## How it plays
 
