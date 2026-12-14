@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Then open the address it prints (usually http://localhost:3000). If `npm run dev` crashes in a reload loop, use `npx next dev --webpack`.
+Then open the address it prints (usually http://localhost:3000).
 
 Checks: `npm test` (game rules and physics), `npm run lint`, and `npm run build`.
 
