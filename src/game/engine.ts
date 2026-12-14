@@ -8,7 +8,7 @@ import type { AnnouncerEvent, ShotTiming, ShotType } from './types';
 import { Commentator, pointSituation } from './commentary';
 import type { Situation } from './commentary';
 import { canvasPoint, InputDevice, mapGamepads, padEnd, shotForKey, SIDE_KEYS, stickVector } from './input';
-import { CourtRenderer, H, project, SHOT_COLORS, unproject, W } from './render';
+import { CourtRenderer, H, project, SHOT_COLORS, textFloor, unproject, W, wrapText } from './render';
 import { FORMATS, REACH, shotTarget, TennisSim } from './sim';
 import type { End, SimEvent } from './sim';
 
@@ -66,6 +66,9 @@ export class PongEngine {
   private aim: { x: number; y: number } | null = null;
   private onScreen = true;
   private visibility: IntersectionObserver | null = null;
+  private sizeWatch: ResizeObserver | null = null;
+  /** Smallest font size in canvas pixels; above 0 only when the canvas is shown small, as on phones. */
+  private minText = 0;
   private mouseHeldKey: string | null = null;
   private drag: { startX: number; startY: number; baseX: number; baseY: number } | null = null;
   private touchPointers = new Map<number, { end: End; startX: number; startY: number; x: number; y: number }>();
@@ -125,7 +128,17 @@ export class PongEngine {
       });
       this.visibility.observe(canvas);
     }
+    if (typeof ResizeObserver === 'function') {
+      this.sizeWatch = new ResizeObserver(() => this.updateTextFloor());
+      this.sizeWatch.observe(canvas);
+    }
+    this.updateTextFloor();
     if (window.matchMedia?.('(pointer: coarse)').matches) this.lastInput = 'touch';
+  }
+
+  private updateTextFloor() {
+    this.minText = textFloor(this.canvas.clientWidth);
+    this.render.minText = this.minText;
   }
 
   destroy() {
@@ -142,6 +155,7 @@ export class PongEngine {
     window.removeEventListener('gamepadconnected', this.padConnectHandler);
     window.removeEventListener('gamepaddisconnected', this.padDisconnectHandler);
     this.visibility?.disconnect();
+    this.sizeWatch?.disconnect();
   }
 
   start() {
@@ -849,20 +863,34 @@ export class PongEngine {
     this.ctx.fillRect(x, y, width, height);
   }
 
+  /** A designed font size, raised to the readable floor when the canvas is shown small. */
+  private fs(size: number) { return Math.max(size, this.minText); }
+
+  private setFont(size: number) { this.ctx.font = `${size}px "Press Start 2P", monospace`; }
+
   private text(value: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'center') {
     const ctx = this.ctx;
-    ctx.font = `${size}px "Press Start 2P", monospace`;
+    let px = this.fs(size);
+    this.setFont(px);
+    // Raised sizes can outgrow the canvas: shrink just enough to fit.
+    const width = ctx.measureText(value).width, room = W - 24;
+    if (width > room) { px *= room / width; this.setFont(px); }
     ctx.textAlign = align;
     ctx.fillStyle = color;
     ctx.fillText(value, x, y);
   }
 
+  /** Text on a dark plate. On a small canvas it wraps onto more lines, keeping the last line's baseline at y. */
   private platedText(value: string, x: number, y: number, size: number, color: string) {
     const ctx = this.ctx;
-    ctx.font = `${size}px "Press Start 2P", monospace`;
-    const width = ctx.measureText(value).width + 16;
-    this.plate(x - width / 2, y - size - 5, width, size + 11);
-    this.text(value, x, y, size, color);
+    const px = this.fs(size);
+    this.setFont(px);
+    const lines = wrapText(value, W - 56, line => ctx.measureText(line).width);
+    const lineH = px + 6;
+    const width = Math.max(...lines.map(line => ctx.measureText(line).width)) + 16;
+    const top = y - (lines.length - 1) * lineH;
+    this.plate(x - width / 2, top - px - 5, width, (lines.length - 1) * lineH + px + 11);
+    lines.forEach((line, i) => this.text(line, x, top + i * lineH, size, color));
   }
 
   private drawHud() {
@@ -870,16 +898,33 @@ export class PongEngine {
     if (!sim) return;
     if (this.practice) {
       const stats = sim.practice;
-      const x = W - 214;
-      this.plate(x, 12, 202, 66);
-      this.text(`PERFECT ${stats.perfects}/${stats.tries}`, x + 10, 32, 9, PERFECT_COLOR, 'left');
-      this.text(`LANDED IN ${stats.inCourt}`, x + 10, 50, 9, '#ffffff', 'left');
-      this.text(`STREAK ${stats.streak}  BEST ${stats.best}`, x + 10, 68, 8, 'rgba(255,255,255,0.75)', 'left');
+      if (this.minText === 0) {
+        const x = W - 214;
+        this.plate(x, 12, 202, 66);
+        this.text(`PERFECT ${stats.perfects}/${stats.tries}`, x + 10, 32, 9, PERFECT_COLOR, 'left');
+        this.text(`LANDED IN ${stats.inCourt}`, x + 10, 50, 9, '#ffffff', 'left');
+        this.text(`STREAK ${stats.streak}  BEST ${stats.best}`, x + 10, 68, 8, 'rgba(255,255,255,0.75)', 'left');
+      }
+      // Sized from the text, so it grows with the phone floor and stays in the corner.
+      const lines: [string, string][] = [
+        [`PERFECT ${stats.perfects}/${stats.tries}`, PERFECT_COLOR],
+        [`IN ${stats.inCourt}`, '#ffffff'],
+        [`STREAK ${stats.streak} BEST ${stats.best}`, 'rgba(255,255,255,0.75)'],
+      ];
+      const px = this.fs(9), lineH = px + 9;
+      this.setFont(px);
+      const boxW = Math.max(...lines.map(([t]) => this.ctx.measureText(t).width)) + 20;
+      const boxH = this.minText === 0 ? 66 : lineH * 3 + 12;
+      if (this.minText > 0) {
+        const x = W - 12 - boxW;
+        this.plate(x, 12, boxW, boxH);
+        lines.forEach(([t, c], i) => this.text(t, x + 10, 12 + lineH * (i + 1), 9, c, 'left'));
+      }
       if (stats.tries < 4) this.platedText(this.prompt(
         'ARROWS MOVE - HOLD Z X C V B - RELEASE IN THE GREEN',
         'STICK MOVES - HOLD A SHOT BUTTON - RELEASE IN THE GREEN',
         'DRAG TO MOVE - HOLD A SHOT - RELEASE IN THE GREEN',
-      ), W / 2, 96, 7, 'rgba(255,255,255,0.85)');
+      ), W / 2, this.minText === 0 ? 96 : 12 + boxH + this.fs(7) + 14, 7, 'rgba(255,255,255,0.85)');
     } else {
       this.drawScoreboard();
     }
@@ -891,6 +936,8 @@ export class PongEngine {
       this.ctx.restore();
     }
 
+    // Serve prompts would show through the pause menu and crowd it.
+    if (this.state === GameState.PAUSED) return;
     if (sim.phase === 'serve' && !this.practice && this.isHuman(sim.server) && sim.tossAt === null) {
       const second = sim.faults === 1 ? 'SECOND SERVE - ' : '';
       this.platedText(second + this.prompt(
@@ -906,21 +953,47 @@ export class PongEngine {
   private drawScoreboard() {
     const sim = this.sim;
     if (!sim) return;
+    if (this.minText > 0) { this.drawCompactScoreboard(); return; }
     const x = W - 244, y = 12, rowH = 26;
     this.plate(x, y, 232, rowH * 2 + 6, 0.88);
     (['far', 'near'] as const).forEach((end, i) => {
       const rowY = y + 21 + i * rowH;
-      if (sim.server === end) {
-        this.ctx.fillStyle = '#d6f53c';
-        this.ctx.beginPath();
-        this.ctx.arc(x + 12, rowY - 4, 4, 0, Math.PI * 2);
-        this.ctx.fill();
-      }
+      if (sim.server === end) this.serveDot(x + 12, rowY - 4, 4);
       this.text(this.nameOf(end), x + 24, rowY, 8, end === 'near' ? '#9ec5ff' : '#ff9d9a', 'left');
       this.text(String(sim.games[end]), x + 176, rowY, 11, '#ffffff', 'right');
       this.text(sim.pointLabel(end), x + 224, rowY, 11, '#d6f53c', 'right');
     });
     if (sim.inTiebreak) this.platedText('TIEBREAK', x + 116, y + rowH * 2 + 24, 8, '#d6f53c');
+  }
+
+  private serveDot(x: number, y: number, r: number) {
+    this.ctx.fillStyle = '#d6f53c';
+    this.ctx.beginPath();
+    this.ctx.arc(x, y, r, 0, Math.PI * 2);
+    this.ctx.fill();
+  }
+
+  /** Phones: short names and columns sized to the raised text, so the board stays in the corner and off the court. */
+  private drawCompactScoreboard() {
+    const sim = this.sim;
+    if (!sim) return;
+    const px = this.fs(11), ctx = this.ctx;
+    this.setFont(px);
+    const ch = ctx.measureText('0').width;
+    const nameW = ch * 3, gamesW = ch * 2, pointsW = ch * 2;
+    const pad = px * 0.4, dot = px * 0.22;
+    const width = pad * 3 + dot * 2 + nameW + gamesW + pointsW + pad * 2;
+    const rowH = px + pad * 1.5, x = W - 12 - width, y = 10;
+    this.plate(x, y, width, rowH * 2 + pad, 0.88);
+    (['far', 'near'] as const).forEach((end, i) => {
+      const rowY = y + pad * 0.5 + rowH * (i + 1) - pad * 0.6;
+      if (sim.server === end) this.serveDot(x + pad + dot, rowY - px * 0.35, dot);
+      const short = this.twoPlayer ? (end === 'far' ? 'P1' : 'P2') : end === 'near' ? 'YOU' : this.practice ? 'PRO' : 'CPU';
+      this.text(short, x + pad * 2 + dot * 2, rowY, 11, end === 'near' ? '#9ec5ff' : '#ff9d9a', 'left');
+      this.text(String(sim.games[end]), x + pad * 2 + dot * 2 + nameW + pad + gamesW, rowY, 11, '#ffffff', 'right');
+      this.text(sim.pointLabel(end), x + width - pad, rowY, 11, '#d6f53c', 'right');
+    });
+    if (sim.inTiebreak) this.platedText('TIEBREAK', x + width / 2, y + rowH * 2 + pad + px + 10, 8, '#d6f53c');
   }
 
   private drawOverlays() {
@@ -934,11 +1007,12 @@ export class PongEngine {
     ctx.globalAlpha = 1;
     for (const f of this.floats) {
       ctx.globalAlpha = Math.min(1, f.life * 1.6);
-      ctx.font = `${f.size}px "Press Start 2P", monospace`;
+      this.setFont(this.fs(f.size));
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      const x = Math.max(70, Math.min(W - 70, f.x));
+      const half = Math.max(70, ctx.measureText(f.text).width / 2 + 10);
+      const x = Math.max(half, Math.min(W - half, f.x));
       ctx.strokeText(f.text, x, f.y);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, x, f.y);
@@ -997,7 +1071,8 @@ export class PongEngine {
   }
 
   private menuFooter() {
-    this.text(this.prompt('UP/DOWN TO SELECT  -  ENTER TO CONFIRM', 'STICK TO SELECT  -  A TO CONFIRM', 'TAP AN OPTION'), W / 2, H - 50, 9, 'rgba(255,255,255,0.45)');
+    const gap = Math.max(20, this.fs(9) + 6);
+    this.text(this.prompt('UP/DOWN TO SELECT  -  ENTER TO CONFIRM', 'STICK TO SELECT  -  A TO CONFIRM', 'TAP AN OPTION'), W / 2, H - 30 - gap, 9, 'rgba(255,255,255,0.45)');
     this.text(this.prompt('ESC TO GO BACK', 'B TO GO BACK', 'TAP HERE TO GO BACK'), W / 2, H - 30, 9, 'rgba(255,255,255,0.45)');
   }
 
@@ -1009,18 +1084,43 @@ export class PongEngine {
       this.ctx.lineWidth = 2;
       this.ctx.strokeRect(W / 2 - 220, y - 25, 440, 50);
     }
-    this.text(label, W / 2, y + (sub && selected ? 0 : 5), selected ? 14 : 12, selected ? '#ffffff' : 'rgba(255,255,255,0.45)');
-    if (sub && selected) this.text(sub, W / 2, y + 17, 7, 'rgba(255,255,255,0.6)');
+    if (this.minText === 0) {
+      this.text(label, W / 2, y + (sub && selected ? 0 : 5), selected ? 14 : 12, selected ? '#ffffff' : 'rgba(255,255,255,0.45)');
+      if (sub && selected) this.text(sub, W / 2, y + 17, 7, 'rgba(255,255,255,0.6)');
+      return;
+    }
+    const labelPx = this.fs(selected ? 14 : 12);
+    if (sub && selected) {
+      // Label and description share the 50px box: on a phone both are raised, so split it between them.
+      const subPx = this.fs(7);
+      const total = labelPx + subPx + 4;
+      this.text(label, W / 2, y - total / 2 + labelPx * 0.9, selected ? 14 : 12, '#ffffff');
+      this.text(sub, W / 2, y + total / 2 - subPx * 0.1, 7, 'rgba(255,255,255,0.6)');
+      return;
+    }
+    this.text(label, W / 2, y + labelPx * 0.36, selected ? 14 : 12, selected ? '#ffffff' : 'rgba(255,255,255,0.45)');
   }
 
   private drawModeSelect() {
     this.dim();
     this.drawHeading('SELECT MODE');
     MODE_OPTIONS.forEach((option, i) => this.menuRow(option, this.modeRowY(i), this.menuSelection === i, '#d7fa59'));
-    this.plate(W / 2 - 220, this.formatRowY() - 18, 440, 32, 0.5);
-    this.text(`MATCH:  <  ${FORMAT_LABELS[this.matchFormat]}  >`, W / 2, this.formatRowY() + 4, 9, '#d6f53c');
-    this.text(this.prompt('LEFT/RIGHT TO CHANGE', 'D-PAD LEFT/RIGHT TO CHANGE', 'TAP TO CHANGE'), W / 2, this.formatRowY() + 30, 7, 'rgba(255,255,255,0.45)');
-    if (this.winStreak > 0) this.text(`WIN STREAK: ${this.winStreak}`, W / 2, H - 76, 10, '#FFD700');
+    const formatLabel = `MATCH:  <  ${FORMAT_LABELS[this.matchFormat]}  >`;
+    const changeHint = this.prompt('LEFT/RIGHT TO CHANGE', 'D-PAD LEFT/RIGHT TO CHANGE', 'TAP TO CHANGE');
+    if (this.minText === 0) {
+      this.plate(W / 2 - 220, this.formatRowY() - 18, 440, 32, 0.5);
+      this.text(formatLabel, W / 2, this.formatRowY() + 4, 9, '#d6f53c');
+      this.text(changeHint, W / 2, this.formatRowY() + 30, 7, 'rgba(255,255,255,0.45)');
+    } else {
+    const formatPx = this.fs(9);
+    this.setFont(formatPx);
+    const plateW = Math.min(W - 24, Math.max(440, this.ctx.measureText(formatLabel).width + 24));
+    const plateH = Math.max(32, formatPx + 14);
+    this.plate(W / 2 - plateW / 2, this.formatRowY() - plateH / 2 - 2, plateW, plateH, 0.5);
+    this.text(formatLabel, W / 2, this.formatRowY() + formatPx * 0.4, 9, '#d6f53c');
+    this.text(changeHint, W / 2, this.formatRowY() + plateH / 2 + this.fs(7) + 2, 7, 'rgba(255,255,255,0.45)');
+    }
+    if (this.winStreak > 0) this.text(`WIN STREAK: ${this.winStreak}`, W / 2, H - 30 - Math.max(46, (this.fs(9) + 6) * 2), 10, '#FFD700');
     this.menuFooter();
   }
 
@@ -1071,7 +1171,7 @@ export class PongEngine {
     if (!this.twoPlayer && this.winStreak > 0) this.text(`WIN STREAK: ${this.winStreak}`, W / 2, H / 2 + 6, 11, '#FFD700');
     this.text('RECENT MATCHES', W / 2, H / 2 + 42, 8, 'rgba(255,255,255,0.45)');
     this.matchHistory.slice(-5).forEach((match, i) => {
-      this.text(match, W / 2, H / 2 + 62 + i * 16, 8, match.includes('LOSS') ? '#ff6b6b' : match.includes('WIN') ? '#39e36f' : '#bbbbbb');
+      this.text(match, W / 2, H / 2 + 42 + Math.max(20, this.fs(8) + 6) + i * Math.max(16, this.fs(8) + 6), 8, match.includes('LOSS') ? '#ff6b6b' : match.includes('WIN') ? '#39e36f' : '#bbbbbb');
     });
     if (Math.sin(this.time * 3) > -0.3) {
       this.text(this.prompt('PRESS ENTER TO CONTINUE', 'PRESS A TO CONTINUE', 'TAP TO CONTINUE'), W / 2, H - 40, 11, '#ffffff');

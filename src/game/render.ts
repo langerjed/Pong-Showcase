@@ -58,7 +58,37 @@ export const KITS: Record<End, Kit> = {
   far: { shirt: '#e8423f', trim: '#ffd9d6', shorts: '#2a2730', skin: '#c98d68', hair: '#17120e', shoe: '#f2f2f2' },
 };
 
+/** Smallest text a player should have to read, in CSS pixels on their screen. */
+export const MIN_TEXT_CSS = 9;
+/** At or above this displayed width the canvas keeps its designed text sizes, so desktops look unchanged. */
+export const SMALL_CANVAS_CSS = 600;
+
+/** The smallest font size, in canvas pixels, that still reads at MIN_TEXT_CSS on a canvas shown `cssWidth` wide. 0 means no floor. */
+export function textFloor(cssWidth: number) {
+  if (!(cssWidth > 0) || cssWidth >= SMALL_CANVAS_CSS) return 0;
+  return (MIN_TEXT_CSS * W) / cssWidth;
+}
+
+/** Splits text at spaces into lines no wider than maxWidth; a single word wider than that gets a line to itself. */
+export function wrapText(text: string, maxWidth: number, measure: (value: string) => number) {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(' ').filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && measure(next) > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 export class CourtRenderer {
+  /** Size floor for text drawn here, from textFloor. */
+  minText = 0;
   private layer: HTMLCanvasElement | null = null;
   private netLayer: HTMLCanvasElement | null = null;
 
@@ -296,7 +326,7 @@ export class CourtRenderer {
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-    ctx.font = '8px "Press Start 2P", monospace';
+    ctx.font = `${Math.max(8, this.minText)}px "Press Start 2P", monospace`;
     ctx.textAlign = 'center';
     ctx.fillStyle = call.inCourt ? '#39e36f' : '#ff8a65';
     const gapCm = Math.max(1, Math.round((-call.margin - MARK_RADIUS) * 100));

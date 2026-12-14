@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const { project, unproject } = await import('../.test-build/render.js');
+const { MIN_TEXT_CSS, SMALL_CANVAS_CSS, project, textFloor, unproject, W: CANVAS_W, wrapText } = await import('../.test-build/render.js');
 const { FORMATS, setWon, strokeVariant, variantSpec, correctForCurve, serveTypeFor, shotTarget, COURT, courtMargin, gradeTiming, isIn, LINES, MARK_RADIUS, netHeightAt, serviceMargin, SHOTS, solveLaunch, stepBall, TennisSim, TOSS_IDEAL, toMph, toRpm, WINDOW } = await import('../.test-build/sim.js');
 const { applyDeadzone, canvasPoint, mapGamepads, padEnd, shotForKey, stickVector } = await import('../.test-build/input.js');
 const { fallbackCommentary } = await import('../.test-build/announcer.js');
@@ -686,4 +686,36 @@ test('the touch joystick scales with drag distance and caps at full speed', () =
   }
   const diagonal = stickVector(-90, 90);
   assert.ok(Math.abs(diagonal.x + Math.SQRT1_2) < 1e-9 && Math.abs(diagonal.y - Math.SQRT1_2) < 1e-9);
+});
+
+test('canvas text gets a readable floor on phone-sized canvases and none on desktop', () => {
+  // Desktop and laptop sizes keep the designed text sizes exactly.
+  for (const width of [SMALL_CANVAS_CSS, 665, 900]) assert.equal(textFloor(width), 0);
+  assert.equal(textFloor(0), 0);
+  assert.equal(textFloor(Number.NaN), 0);
+  // A phone held upright (323 px) and on its side (395 px): the floor shows as at least MIN_TEXT_CSS on screen.
+  for (const width of [323, 395, 599]) {
+    const floor = textFloor(width);
+    assert.ok(floor > 8, `floor ${floor} at ${width}px`);
+    assert.ok(Math.abs((floor * width) / CANVAS_W - MIN_TEXT_CSS) < 1e-9);
+  }
+  // Smaller canvases need bigger canvas text.
+  assert.ok(textFloor(323) > textFloor(395));
+});
+
+test('wrapText splits prompts at spaces to fit a width', () => {
+  const measure = text => text.length * 10;
+  assert.deepEqual(wrapText('HOLD FLAT, TOPSPIN OR SLICE - RELEASE IN THE GREEN', 300, measure), [
+    'HOLD FLAT, TOPSPIN OR SLICE -',
+    'RELEASE IN THE GREEN',
+  ]);
+  assert.deepEqual(wrapText('SHORT', 300, measure), ['SHORT']);
+  // Every line fits unless one word alone is too wide, and no words are lost or reordered.
+  const text = 'DRAG TO MOVE - HOLD A SHOT - RELEASE IN THE GREEN';
+  for (const width of [60, 120, 200, 1000]) {
+    const lines = wrapText(text, width, measure);
+    assert.equal(lines.join(' '), text);
+    for (const line of lines) assert.ok(measure(line) <= width || !line.includes(' '));
+  }
+  assert.deepEqual(wrapText('  extra   spaces  ', 1000, measure), ['extra spaces']);
 });
