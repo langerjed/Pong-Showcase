@@ -2,6 +2,9 @@
   "name": "pong-showcase",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,7 +13,7 @@
     "test": "tsc --target ES2020 --module commonjs --outDir .test-build src/game/sim.ts src/game/announcer.ts src/game/input.ts src/game/commentary.ts src/game/strokes.ts src/game/render.ts && node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "next": "16.1.6",
+    "next": "16.4.6",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
@@ -20,7 +23,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.1.6",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

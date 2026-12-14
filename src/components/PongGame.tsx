@@ -164,14 +164,17 @@ export default function PongGame() {
     engineRef.current?.handleClick(event.clientX, event.clientY);
   }, []);
 
+  const pressKey = useCallback((key: string) => engineRef.current?.pressKey(key), []);
+  const releaseKey = useCallback((key: string) => engineRef.current?.releaseKey(key), []);
+
   const holdButton = (key: string) => ({
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      engineRef.current?.pressKey(key);
+      pressKey(key);
     },
-    onPointerUp: () => engineRef.current?.releaseKey(key),
-    onPointerCancel: () => engineRef.current?.releaseKey(key),
+    onPointerUp: () => releaseKey(key),
+    onPointerCancel: () => releaseKey(key),
     onContextMenu: (event: MouseEvent) => event.preventDefault(),
   });
 
