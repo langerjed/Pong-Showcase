@@ -4,6 +4,8 @@ const { MIN_TEXT_CSS, SMALL_CANVAS_CSS, project, textFloor, unproject, W: CANVAS
 const { FORMATS, setWon, strokeVariant, variantSpec, correctForCurve, serveTypeFor, shotTarget, COURT, courtMargin, gradeTiming, isIn, LINES, MARK_RADIUS, netHeightAt, serviceMargin, SHOTS, solveLaunch, stepBall, TennisSim, TOSS_IDEAL, toMph, toRpm, WINDOW } = await import('../.test-build/sim.js');
 const { applyDeadzone, canvasPoint, mapGamepads, padEnd, shotForKey, stickVector } = await import('../.test-build/input.js');
 const { fallbackCommentary } = await import('../.test-build/announcer.js');
+const { menuAnnouncement, spoken } = await import('../.test-build/a11y.js');
+const { GameState } = await import('../.test-build/types.js');
 const { Commentator, pointSituation } = await import('../.test-build/commentary.js');
 const { bodyPose, samplePose, swingTimeline } = await import('../.test-build/strokes.js');
 
@@ -718,4 +720,29 @@ test('wrapText splits prompts at spaces to fit a width', () => {
     for (const line of lines) assert.ok(measure(line) <= width || !line.includes(' '));
   }
   assert.deepEqual(wrapText('  extra   spaces  ', 1000, measure), ['extra spaces']);
+});
+
+test('canvas labels are read as plain words', () => {
+  assert.equal(spoken('1 PLAYER  vs  CPU'), '1 player versus CPU');
+  assert.equal(spoken('QUICK - FIRST TO 3 GAMES'), 'Quick, first to 3 games');
+  assert.equal(spoken('2 PLAYERS  LOCAL'), '2 players local');
+});
+
+test('screen readers hear each menu, its highlighted option and how to move', () => {
+  const modes = ['1 PLAYER  vs  CPU', '2 PLAYERS  LOCAL', 'TIMING PRACTICE'];
+  const mode = menuAnnouncement(GameState.MODE_SELECT, { selection: 1, options: modes, format: 'ONE SET - TIEBREAK AT 6-6' });
+  assert.match(mode, /^Select mode\. 2 players local, 2 of 3\./);
+  assert.match(mode, /Match: One set, tiebreak at 6-6\./);
+  assert.match(mode, /Enter to confirm/);
+  const level = menuAnnouncement(GameState.DIFFICULTY, { selection: 2, options: ['EASY', 'MEDIUM', 'HARD'], descriptions: ['a', 'b', 'Fast, accurate'] });
+  assert.match(level, /^Select difficulty\. Hard: Fast, accurate, 3 of 3\./);
+  assert.match(menuAnnouncement(GameState.PAUSED, { selection: 0, options: ['RESUME', 'QUIT TO MENU'] }), /^Paused\. Resume, 1 of 2\./);
+  assert.match(menuAnnouncement(GameState.GAME_OVER, { selection: 0, options: [], result: 'You win, 3 games to 1.' }), /^You win, 3 games to 1\. Press Enter/);
+  assert.match(menuAnnouncement(GameState.TITLE, { selection: 0, options: [] }), /Press Enter or tap to start/);
+  // A selection out of range is clamped rather than read as "undefined".
+  assert.match(menuAnnouncement(GameState.PAUSED, { selection: 9, options: ['RESUME', 'QUIT TO MENU'] }), /Quit to menu, 2 of 2/);
+  // During play the commentary speaks; the menu region stays quiet.
+  for (const state of [GameState.SERVE, GameState.PLAYING, GameState.GOAL, GameState.COUNTDOWN]) {
+    assert.equal(menuAnnouncement(state, { selection: 0, options: modes }), null);
+  }
 });

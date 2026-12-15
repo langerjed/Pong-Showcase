@@ -43,6 +43,7 @@ export default function PongGame() {
   const lastAiCallRef = useRef(0);
   const requestIdRef = useRef(0);
   const [commentary, setCommentary] = useState('Pick a mode and step onto the court.');
+  const [menuSpeech, setMenuSpeech] = useState('');
   const [aiEnabled, setAiEnabled] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(() => {
     try {
@@ -120,6 +121,7 @@ export default function PongGame() {
         if (rect.top < 0 || rect.bottom > window.innerHeight) canvas.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
     };
+    engine.onMenuAnnounce = setMenuSpeech;
     engine.onCommentary = line => {
       setCommentary(line);
       speak(line);
@@ -188,6 +190,8 @@ export default function PongGame() {
         ref={canvasRef}
         id="pong"
         className="game-canvas"
+        role="img"
+        aria-label="Tennis court. Arrow keys move and aim; hold C, X, Z, V or B to swing and release in the green. Menus and commentary are read out as they change."
       />
       <div className="announcer-chip" aria-live="polite" aria-atomic="true">
         <div className="announcer-meta"><span className="announcer-light" /> COMMENTARY <span>{aiEnabled ? 'AI LIVE' : 'LOCAL CALLS'}</span></div>
@@ -211,6 +215,7 @@ export default function PongGame() {
           {voiceEnabled ? 'VOICE ON' : 'VOICE OFF'}
         </button>
       </div>
+      <p className="sr-only" aria-live="polite" aria-atomic="true">{menuSpeech}</p>
       <div className="crt-overlay" />
       <div className="crt-vignette" />
       <div className="crt-bezel" />

@@ -2,6 +2,7 @@
 //  Pong Showcase — game flow, input and HUD around the tennis sim
 // ============================================================
 
+import { menuAnnouncement } from './a11y';
 import { AudioEngine } from './audio';
 import { GameState } from './types';
 import type { AnnouncerEvent, ShotTiming, ShotType } from './types';
@@ -46,6 +47,9 @@ export class PongEngine {
   winStreak = 0;
   matchHistory: string[] = [];
   onStateChange?: (state: GameState) => void;
+  /** Plain-text description of the menu on screen, for a screen reader live region. */
+  onMenuAnnounce?: (text: string) => void;
+  private lastAnnounced: string | null = null;
   onAnnouncer?: (event: AnnouncerEvent) => void;
   onInputChange?: (device: InputDevice) => void;
   /** A line for the British commentator to speak: match start and big points only. */
@@ -92,6 +96,8 @@ export class PongEngine {
   private toast: { text: string; until: number } | null = null;
   private hitStop = 0;
   private shake = 0;
+  /** Honours the system 'reduce motion' setting: no screen shake or blinking prompts. */
+  private reduceMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   private longRallyCalled = false;
 
   // Commentary
@@ -772,11 +778,34 @@ export class PongEngine {
 
     const ctx = this.ctx;
     ctx.save();
-    if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
+    if (this.shake > 0 && !this.reduceMotion) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
     this.draw();
     ctx.restore();
+    this.announceMenu();
     this.animId = requestAnimationFrame(this.loop);
   };
+
+  private announceMenu() {
+    if (this.inPlay()) return;
+    const sim = this.sim;
+    const options = this.state === GameState.MODE_SELECT ? MODE_OPTIONS : this.state === GameState.DIFFICULTY ? AI_NAMES : PAUSE_OPTIONS;
+    const selection = this.state === GameState.MODE_SELECT ? this.menuSelection : this.state === GameState.DIFFICULTY ? this.difficultySelection : this.pauseSelection;
+    let result: string | undefined;
+    if (this.state === GameState.GAME_OVER && sim) {
+      const winner = sim.matchWinner ?? 'near';
+      const who = this.twoPlayer ? `${this.nameOf(winner)} wins` : winner === 'near' ? 'You win' : 'The CPU wins';
+      result = `${who}, ${Math.max(sim.games.far, sim.games.near)} games to ${Math.min(sim.games.far, sim.games.near)}.`;
+    }
+    const text = menuAnnouncement(this.state, {
+      selection,
+      options,
+      descriptions: this.state === GameState.DIFFICULTY ? AI_DESCS : undefined,
+      format: FORMAT_LABELS[this.matchFormat],
+      result,
+    });
+    if (text && text !== this.lastAnnounced) this.onMenuAnnounce?.(text);
+    this.lastAnnounced = text;
+  }
 
   // ---- Drawing ----
   private draw() {
@@ -1053,7 +1082,7 @@ export class PongEngine {
     ctx.fillText('SHOWCASE', W / 2, H / 2 - 25);
     ctx.restore();
     this.text('REAL TENNIS. PERFECT TIMING.', W / 2, H / 2 + 8, 9, 'rgba(245,245,240,0.7)');
-    if (Math.sin(this.time * 3) > -0.3) {
+    if (this.reduceMotion || Math.sin(this.time * 3) > -0.3) {
       this.text(this.prompt('PRESS ENTER OR CLICK TO START', 'PRESS A TO START', 'TAP TO START'), W / 2, H / 2 + 80, 13, '#ffffff');
     }
   }
@@ -1173,7 +1202,7 @@ export class PongEngine {
     this.matchHistory.slice(-5).forEach((match, i) => {
       this.text(match, W / 2, H / 2 + 42 + Math.max(20, this.fs(8) + 6) + i * Math.max(16, this.fs(8) + 6), 8, match.includes('LOSS') ? '#ff6b6b' : match.includes('WIN') ? '#39e36f' : '#bbbbbb');
     });
-    if (Math.sin(this.time * 3) > -0.3) {
+    if (this.reduceMotion || Math.sin(this.time * 3) > -0.3) {
       this.text(this.prompt('PRESS ENTER TO CONTINUE', 'PRESS A TO CONTINUE', 'TAP TO CONTINUE'), W / 2, H - 40, 11, '#ffffff');
     }
   }
